@@ -31,6 +31,8 @@ export component MainWindow inherits Window {
     in property <string> quit-shortcut-key: "x";
     in property <string> hide-shortcut-key: "h";
     in property <string> settings-timeout-minutes;
+    in-out property <bool> dc-pending: false;
+    in-out property <int> dc-idx: -1;
 
     callback store-password(name: string, password: string) -> bool;
     callback store-totp(name: string, secret: string, algorithm: string, digits: string, period: string) -> bool;
@@ -50,6 +52,14 @@ export component MainWindow inherits Window {
     callback save-settings(timeout-minutes: string, quit-key: string, hide-key: string);
     callback backup-pressed();
     callback restore-pressed();
+
+    dc-timer := Timer {
+        interval: 250ms;
+        running: false;
+        triggered() => {
+            root.dc-pending = false;
+        }
+    }
 
     FocusScope {
         capture-key-pressed(event) => {
@@ -195,7 +205,19 @@ export component MainWindow inherits Window {
                     height: row.preferred-height;
                     background: idx == root.selected-index ? #1564c020 : transparent;
                     TouchArea {
-                        clicked => { root.selected-index = idx; }
+                        clicked => {
+                            if (root.dc-pending && root.dc-idx == idx) {
+                                dc-timer.running = false;
+                                root.dc-pending = false;
+                                root.copy-password(entry.name);
+                            } else {
+                                root.selected-index = idx;
+                                root.dc-idx = idx;
+                                dc-timer.running = false;
+                                dc-timer.running = true;
+                                root.dc-pending = true;
+                            }
+                        }
                     }
                     row := HorizontalBox {
                         padding: 2px;
