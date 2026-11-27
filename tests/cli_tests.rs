@@ -213,6 +213,38 @@ fn test_cli_store_totp_list() {
 }
 
 #[test]
+fn test_cli_get_totp() {
+    let home = "cybercuris_test_get_totp";
+    let _ = fs::remove_dir_all(data_home(home));
+
+    let (_, _, ok) =
+        run_stdin(home, &["-t", "init"], MAIN_PASS_INIT.as_bytes());
+    assert!(ok, "init failed");
+
+    let input = format!("{MAIN_PASS}JBSWY3DPEHPK3PXP\n");
+    let (out, _, ok) =
+        run_stdin(home, &["-t", "store-totp", "get_otp"], input.as_bytes());
+    assert!(ok, "store-totp failed: {out}");
+
+    let (out, err, ok) =
+        run_stdin(home, &["-t", "get", "get_otp"], MAIN_PASS.as_bytes());
+    assert!(ok, "get TOTP failed: stdout={out} stderr={err}");
+    let code = out.trim();
+    assert_eq!(code.len(), 6, "TOTP should be 6 digits, got '{code}'");
+    assert!(
+        code.chars().all(|c| c.is_ascii_digit()),
+        "TOTP must be numeric, got '{code}'"
+    );
+
+    // The display suffix from `list` is not part of the stored name.
+    let (_, _, ok) =
+        run_stdin(home, &["-t", "get", "get_otp (TOTP)"], MAIN_PASS.as_bytes());
+    assert!(!ok, "name with display suffix should not resolve");
+
+    let _ = fs::remove_dir_all(data_home(home));
+}
+
+#[test]
 fn test_cli_clip_totp() {
     let _lock = CLIPBOARD_MUTEX.lock().unwrap();
     if !wl_paste_available() {

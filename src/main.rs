@@ -530,12 +530,15 @@ fn main() -> anyhow::Result<()> {
         )
         .subcommand(
             Command::new("get")
-                .about("Retrieve and print a password to stdout")
+                .about(
+                    "Retrieve a password, or generate a TOTP, and print it to \
+                     stdout",
+                )
                 .arg(
                     Arg::new("NAME")
                         .required(true)
                         .index(1)
-                        .help("Password name"),
+                        .help("Password or TOTP name"),
                 ),
         )
         .subcommand(
@@ -724,13 +727,38 @@ fn cli_get(matches: &clap::ArgMatches) -> anyhow::Result<()> {
     FORCE_TTY.store(true, Ordering::Relaxed);
     let name = matches.get_one::<String>("NAME").unwrap();
     let keystore = Keystore::new()?;
-    let ciphertext = keystore.read_password_ciphertext(name)?;
+
+    let is_totp = keystore.has_totp(name);
+    if !is_totp && !keystore.has_password(name) {
+        anyhow::bail!("Password not found: {name}");
+    }
     let cached: Arc<Mutex<CachedKey>> = Arc::new(Mutex::new(CachedKey::new(
         settings::Settings::load().timeout(),
     )));
 
     unlock_key_with_init(&keystore, &cached)?;
 
+    if is_totp {
+        let ciphertext = keystore.read_totp_ciphertext(name)?;
+        let plain = with_main_key(&cached, |mk| {
+            keystore::decrypt_with_main_key(mk, &ciphertext)
+        })
+        .ok_or_else(|| {
+            anyhow::anyhow!("Key expired — please unlock again")
+        })??;
+        let (params, secret) = totp::decode_entry(plain.as_slice())?;
+        let mut code = totp::generate_totp(secret, &params, unix_time()?)?;
+        drop(plain);
+
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(code.as_bytes())?;
+        stdout.write_all(b"\n")?;
+        stdout.flush()?;
+        zero_string(&mut code);
+        return Ok(());
+    }
+
+    let ciphertext = keystore.read_password_ciphertext(name)?;
     let plain = match with_main_key(&cached, |mk| {
         keystore::decrypt_with_main_key(mk, &ciphertext)
     }) {
